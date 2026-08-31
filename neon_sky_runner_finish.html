@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEON // SKYRUNNER</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#02030a;color:#fff;font-family:Arial,Helvetica,sans-serif}
+  canvas{display:block;width:100%;height:100%;cursor:crosshair}
+  #hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 0 12px #00eaff}
+  #title{position:absolute;top:22px;left:28px;font-weight:900;letter-spacing:7px;font-size:20px;color:#fff}
+  #stats{position:absolute;top:56px;left:29px;font-size:13px;letter-spacing:2px;color:#8df7ff}
+  #crosshair{position:absolute;left:50%;top:50%;width:20px;height:20px;transform:translate(-50%,-50%)}
+  #crosshair:before,#crosshair:after{content:"";position:absolute;background:#fff;box-shadow:0 0 8px #00eaff}
+  #crosshair:before{width:20px;height:2px;top:9px}
+  #crosshair:after{height:20px;width:2px;left:9px}
+  #help{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);font-size:12px;letter-spacing:2px;color:#b6c9d8;text-align:center}
+  #message{position:absolute;left:50%;top:18%;transform:translateX(-50%);text-align:center}
+  #message h1{margin:0;font-size:clamp(34px,7vw,82px);letter-spacing:12px;color:#fff;text-shadow:0 0 10px #00eaff,0 0 30px #00eaff}
+  #message p{margin:14px 0 0;color:#ff45e6;letter-spacing:4px}
+  #start{pointer-events:auto;margin-top:25px;padding:13px 24px;background:transparent;border:1px solid #00eaff;color:#fff;letter-spacing:4px;cursor:pointer;box-shadow:0 0 18px #00eaff55,inset 0 0 18px #00eaff22}
+  #start:hover{background:#00eaff22}
+  #speed{position:absolute;right:28px;top:28px;text-align:right;color:#ff45e6;letter-spacing:2px}
+  #speed b{display:block;font-size:28px;color:#fff}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div id="title">NEON // SKYRUNNER</div>
+  <div id="stats">DISTANCE <span id="distance">0</span> M<br>TIME <span id="time">0.0</span></div>
+  <div id="speed">SPEED<b id="speedVal">0</b></div>
+  <div id="crosshair"></div>
+  <div id="message">
+    <h1>NEON RUN</h1>
+    <p>FIRST-PERSON AERIAL PARKOUR</p>
+    <button id="start">CLICK TO RUN</button>
+  </div>
+  <div id="help">WASD MOVE · SPACE JUMP · SHIFT SPRINT · MOUSE LOOK · R RESET</div>
+</div>
+
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+let W,H,dpr,started=false,last=0,time=0,distance=0;
+const keys={}; let yaw=0,pitch=0,vy=0,y=1.65,onGround=true;
+let px=0,pz=0,velX=0,velZ=0; let finished=false; const FINISH_Z=480;
+const platforms=[];
+const neon=['#00eaff','#ff28d7','#7a5cff'];
+
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+
+for(let i=0;i<80;i++){
+  const z=8+i*6;
+  platforms.push({x:(Math.random()*2-1)*5,w:2+Math.random()*3,h:7+Math.random()*7,z,w2:0});
+}
+
+function reset(){
+  px=0;pz=0;y=10;vy=0;velX=velZ=0;yaw=0;pitch=0;time=0;distance=0;onGround=false;finished=false;
+}
+function project(x,y,z){
+  const dx=x-px,dz=z-pz;
+  const c=Math.cos(yaw),s=Math.sin(yaw);
+  const X=dx*c-dz*s, Z=dx*s+dz*c;
+  const py=y-(1.65+(pitch*0.8));
+  if(Z<=.1)return null;
+  const f=Math.min(W,H)*.92;
+  return {x:W/2+(X/Z)*f,y:H/2-(py/Z)*f,z:Z};
+}
+function poly(points,fill,stroke){
+  ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();
+  if(fill){ctx.fillStyle=fill;ctx.fill()}
+  if(stroke){ctx.strokeStyle=stroke;ctx.shadowBlur=14;ctx.shadowColor=stroke;ctx.stroke();ctx.shadowBlur=0}
+}
+function drawPlatform(p){
+  const z=p.z;
+  const a=project(p.x-p.w/2,0,z),b=project(p.x+p.w/2,0,z);
+  const c=project(p.x+p.w/2,p.h,z),d=project(p.x-p.w/2,p.h,z);
+  if(!a||!b||!c||!d)return;
+  const col=neon[Math.abs(Math.floor(z/6))%neon.length];
+  poly([a,b,c,d],'#071126',col);
+  const depth=project(p.x-p.w/2,0,z+3),depth2=project(p.x+p.w/2,0,z+3);
+  if(depth&&depth2)poly([a,b,depth2,depth],'#040914',col);
+  ctx.lineWidth=2;
+}
+function drawFinish(){
+  const z=FINISH_Z;
+  const posts=[-7,7];
+  const p1=project(-7,2,z),p2=project(7,2,z);
+  const p3=project(-7,18,z),p4=project(7,18,z);
+  if(p1&&p2&&p3&&p4){
+    ctx.lineWidth=4;
+    ctx.strokeStyle='#ff28d7';
+    ctx.shadowBlur=24;ctx.shadowColor='#ff28d7';
+    ctx.beginPath();ctx.moveTo(p1.x,p1.y);ctx.lineTo(p3.x,p3.y);ctx.moveTo(p2.x,p2.y);ctx.lineTo(p4.x,p4.y);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(p3.x,p3.y);ctx.lineTo(p4.x,p4.y);ctx.stroke();
+    ctx.shadowBlur=0;
+    const mid=project(0,11,z);
+    if(mid){
+      ctx.font='900 22px Arial';ctx.textAlign='center';ctx.fillStyle='#fff';
+      ctx.shadowBlur=15;ctx.shadowColor='#00eaff';
+      ctx.fillText('FINISH',mid.x,mid.y);ctx.shadowBlur=0;
+    }
+  }
+}
+function drawGrid(){
+  // No ground: this is an aerial parkour course.
+  // Draw faint floating guide lines and a deep city/sky background.
+  ctx.strokeStyle='#09263b';ctx.globalAlpha=.45;ctx.lineWidth=1;
+  for(let i=-8;i<=8;i++){
+    const p1=project(i*2.8,-3,8),p2=project(i*2.8,-3,100);
+    if(p1&&p2){ctx.beginPath();ctx.moveTo(p1.x,p1.y);ctx.lineTo(p2.x,p2.y);ctx.stroke()}
+  }
+  for(let z=12;z<100;z+=10){
+    const a=project(-22,-3,z),b=project(22,-3,z);
+    if(a&&b){ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke()}
+  }
+  ctx.globalAlpha=1;
+}
+function update(dt){
+  const sprint=keys.Shift?1.65:1;
+  let ax=0,az=0;
+  if(keys.w||keys.ArrowUp)az+=1;if(keys.s||keys.ArrowDown)az-=1;
+  if(keys.a||keys.ArrowLeft)ax-=1;if(keys.d||keys.ArrowRight)ax+=1;
+  const len=Math.hypot(ax,az)||1;ax/=len;az/=len;
+  const speed=9*sprint;
+  const sy=Math.sin(yaw),cy=Math.cos(yaw);
+  velX += (ax*cy+az*sy)*speed*dt*5;
+  velZ += (-ax*sy+az*cy)*speed*dt*5;
+  const damp=Math.pow(.0005,dt);
+  velX*=damp;velZ*=damp;
+  const max=16*sprint,mag=Math.hypot(velX,velZ);
+  if(mag>max){velX*=max/mag;velZ*=max/mag}
+  px+=velX*dt;pz+=velZ*dt;
+  vy-=25*dt;y+=vy*dt;
+  let landed=false;
+  for(const p of platforms){
+    const nearZ=Math.abs(p.z-pz)<1.8;
+    const nearX=Math.abs(p.x-px)<p.w/2+.5;
+    if(nearZ&&nearX&&vy<=0&&y<=p.h+1.65&&y>=p.h+.7){y=p.h+1.65;vy=0;landed=true}
+  }
+  if(y<0){
+    reset();
+    started=true;
+  }
+  if(pz>=FINISH_Z && !finished){
+    finished=true;
+  }
+  onGround=landed;
+  distance=Math.max(distance,pz);
+  time+=dt;
+  document.getElementById('distance').textContent=Math.floor(distance);
+  document.getElementById('time').textContent=time.toFixed(1);
+  document.getElementById('speedVal').textContent=Math.round(mag);
+  if(pz>platforms[platforms.length-1].z-20 && platforms[platforms.length-1].z<FINISH_Z-20) addPlatforms();
+}
+function addPlatforms(){
+  const last=platforms[platforms.length-1].z;
+  for(let i=1;i<=25;i++)platforms.push({x:(Math.random()*2-1)*5.5,w:2+Math.random()*3,h:Math.random()<.2?1+Math.random()*2:.4,z:last+i*6});
+}
+function render(){
+  ctx.clearRect(0,0,W,H);
+  const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#030617');g.addColorStop(.5,'#071027');g.addColorStop(1,'#010208');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  const glow=ctx.createRadialGradient(W/2,H*.45,10,W/2,H*.45,W*.55);glow.addColorStop(0,'#00eaff18');glow.addColorStop(1,'transparent');ctx.fillStyle=glow;ctx.fillRect(0,0,W,H);
+  drawGrid();
+  drawFinish();
+  [...platforms].sort((a,b)=>b.z-a.z).forEach(drawPlatform);
+  // speed streaks
+  if(started){
+    ctx.strokeStyle='#00eaff33';
+    for(let i=0;i<14;i++){const x=Math.random()*W;ctx.beginPath();ctx.moveTo(x,H*.55+Math.random()*H*.4);ctx.lineTo(x+(x-W/2)*.05,H);ctx.stroke()}
+  }
+}
+function loop(t){
+  const dt=Math.min((t-last)/1000,.033);last=t;
+  if(started && !finished)update(dt);
+  if(finished){
+    document.getElementById('message').style.display='block';
+    document.getElementById('message').innerHTML='<h1>FINISH!</h1><p>SKYRUN COMPLETE</p><button id="start">RUN AGAIN</button>';
+    document.getElementById('start').onclick=()=>{reset();document.getElementById('message').style.display='none';canvas.requestPointerLock()};
+  }
+  render();requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+addEventListener('keydown',e=>{
+  keys[e.key]=true;
+  if(e.code==='Space'&&onGround){vy=11;onGround=false}
+  if(e.key.toLowerCase()==='r')reset();
+  if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+});
+addEventListener('keyup',e=>keys[e.key]=false);
+canvas.addEventListener('click',()=>{if(started)canvas.requestPointerLock()});
+document.addEventListener('mousemove',e=>{
+  if(document.pointerLockElement===canvas){yaw+=e.movementX*.0025;pitch=Math.max(-1,Math.min(1,pitch+e.movementY*.002))}
+});
+document.getElementById('start').onclick=()=>{
+  started=true;document.getElementById('message').style.display='none';reset();canvas.requestPointerLock();
+};
+</script>
+</body>
+</html>
